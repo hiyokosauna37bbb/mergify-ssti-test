@@ -1,4 +1,4 @@
-name: OIDC Token Exchange Test v2
+name: OIDC CI Token Scope Test
 on:
   workflow_dispatch:
 
@@ -7,18 +7,45 @@ permissions:
   contents: read
 
 jobs:
-  oidc-test:
+  oidc-scope-test:
     runs-on: ubuntu-latest
     steps:
-      - name: Test OIDC exchange
+      - name: Get CI token and test scope
         run: |
+          # Get OIDC token
           OIDC_TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.mergify.com" | jq -r '.value')
-          echo "token_length=${#OIDC_TOKEN}"
-          echo "=== JWT aud claim ==="
-          echo "$OIDC_TOKEN" | cut -d. -f2 | base64 -d 2>/dev/null | jq '{aud,iss,sub,repository,repository_owner}'
+          
+          # Exchange for Mergify CI token
           echo "=== Exchange ==="
-          curl -sS -X POST https://api.mergify.com/v1/ci/oidc/exchange \
+          EXCHANGE=$(curl -sS -X POST https://api.mergify.com/v1/ci/oidc/exchange \
             -H "Content-Type: application/json" \
-            -d "{\"id_token\": \"$OIDC_TOKEN\"}" \
-            -w "\nHTTP_STATUS:%{http_code}"
+            -d "{\"id_token\": \"$OIDC_TOKEN\"}")
+          echo "$EXCHANGE" | jq 'del(.token)'
+          CI_TOKEN=$(echo "$EXCHANGE" | jq -r '.token // empty')
+          
+          if [ -z "$CI_TOKEN" ]; then
+            echo "FAILED: No CI token. Full response:"
+            echo "$EXCHANGE"
+            exit 0
+          fi
+          
+          echo "CI token obtained (length: ${#CI_TOKEN})"
+          
+          # Test own repo access
+          echo "=== Own repo (should work) ==="
+          curl -sS -H "Authorization: Bearer $CI_TOKEN" \
+            "https://api.mergify.com/v1/repos/hiyokosauna37bbb/mergify-ssti-test/merge-queue/status" \
+            -w "\nHTTP:%{http_code}" | tail -5
+          
+          # Test own account logs
+          echo "=== Own account logs ==="
+          curl -sS -H "Authorization: Bearer $CI_TOKEN" \
+            "https://api.mergify.com/v1/repos/hiyokosauna37bbb/mergify-ssti-test/logs?per_page=1" \
+            -w "\nHTTP:%{http_code}" | tail -5
+          
+          # Test user endpoint 
+          echo "=== User endpoint ==="
+          curl -sS -H "Authorization: Bearer $CI_TOKEN" \
+            "https://api.mergify.com/v1/user" \
+            -w "\nHTTP:%{http_code}" | tail -5
