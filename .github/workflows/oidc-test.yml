@@ -1,41 +1,20 @@
-name: OIDC Full Read Test
+name: Repo Boundary Test
 on:
   workflow_dispatch:
-
 permissions:
   id-token: write
   contents: read
-
 jobs:
-  full-read-test:
+  boundary:
     runs-on: ubuntu-latest
     steps:
-      - name: Get CI token and test own data access
-        run: |
-          OIDC_TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.mergify.com" | jq -r '.value')
-          EXCHANGE=$(curl -sS -X POST https://api.mergify.com/v1/ci/oidc/exchange \
-            -H "Content-Type: application/json" \
-            -d "{\"id_token\": \"$OIDC_TOKEN\"}")
-          CI_TOKEN=$(echo "$EXCHANGE" | jq -r '.token // empty')
-          if [ -z "$CI_TOKEN" ]; then
-            echo "FAILED: $EXCHANGE"
-            exit 1
-          fi
-          echo "CI token length: ${#CI_TOKEN}"
-          echo "Token prefix: ${CI_TOKEN:0:20}..."
-          
-          echo "=== Own merge-queue ==="
-          curl -sS -H "Authorization: Bearer $CI_TOKEN" \
-            "https://api.mergify.com/v1/repos/hiyokosauna37bbb/mergify-ssti-test/merge-queue/status" \
-            -w "\nHTTP:%{http_code}" | tail -3
-          
-          echo "=== Own activity log ==="
-          curl -sS -H "Authorization: Bearer $CI_TOKEN" \
-            "https://api.mergify.com/v1/repos/hiyokosauna37bbb/mergify-ssti-test/logs?per_page=1" \
-            -w "\nHTTP:%{http_code}" | tail -3
-          
-          echo "=== Own org users ==="
-          curl -sS -H "Authorization: Bearer $CI_TOKEN" \
-            "https://api.mergify.com/v1/repos/hiyokosauna37bbb/mergify-ssti-test/users" \
-            -w "\nHTTP:%{http_code}" | tail -3
+      - run: |
+          T=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.mergify.com" | jq -r '.value')
+          R=$(curl -sS -X POST https://api.mergify.com/v1/ci/oidc/exchange -H "Content-Type: application/json" -d "{\"id_token\":\"$T\"}")
+          K=$(echo "$R" | jq -r '.token // empty')
+          test -n "$K" || { echo "NO TOKEN: $R"; exit 1; }
+          echo "=== scoped repo (should work) ==="
+          curl -sS -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $K" "https://api.mergify.com/v1/repos/hiyokosauna37bbb/mergify-ssti-test/logs?per_page=1"
+          echo ""
+          echo "=== other repo same account (should FAIL if boundary enforced) ==="
+          curl -sS -w "\n%{http_code}" -H "Authorization: Bearer $K" "https://api.mergify.com/v1/repos/hiyokosauna37bbb/mergify-boundary-test/logs?per_page=1" | tail -2
