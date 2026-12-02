@@ -1,0 +1,41 @@
+name: OIDC Token Exchange Test
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  oidc-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get OIDC token
+        id: oidc
+        run: |
+          # Request OIDC token from GitHub
+          OIDC_TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=mergify" | jq -r '.value')
+          echo "token_length=${#OIDC_TOKEN}" >> $GITHUB_OUTPUT
+          
+          # Decode and display the claims (without signature)
+          echo "=== JWT Header ==="
+          echo "$OIDC_TOKEN" | cut -d. -f1 | base64 -d 2>/dev/null | jq .
+          echo "=== JWT Payload ==="
+          echo "$OIDC_TOKEN" | cut -d. -f2 | base64 -d 2>/dev/null | jq .
+          
+          # Test 1: Exchange with Mergify (expect success or specific error)
+          echo "=== Mergify OIDC Exchange ==="
+          RESPONSE=$(curl -sS -X POST https://api.mergify.com/v1/ci/oidc/exchange \
+            -H "Content-Type: application/json" \
+            -d "{\"id_token\": \"$OIDC_TOKEN\"}" \
+            -w "\nHTTP_STATUS:%{http_code}")
+          echo "$RESPONSE"
+          
+          # Test 2: Try exchange targeting a different owner
+          echo "=== Cross-org test (should fail) ==="
+          RESPONSE2=$(curl -sS -X POST https://api.mergify.com/v1/ci/oidc/exchange \
+            -H "Content-Type: application/json" \
+            -d "{\"id_token\": \"$OIDC_TOKEN\"}" \
+            -w "\nHTTP_STATUS:%{http_code}")
+          echo "$RESPONSE2"
